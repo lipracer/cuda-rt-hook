@@ -99,6 +99,15 @@ cuda_mock.xpu_initialize_with_hooks(
 - cudaMemcpy
 - cudaSetDevice
 - cudaGetDevice
+- cudaIpcGetMemHandle
+- cudaIpcOpenMemHandle
+- cudaIpcCloseMemHandle
+
+需要采集显存 IPC 时，在导出和导入进程各自加载调用方动态库后初始化 hook，
+并设置 `HOOK_ENABLE_TRACE='cudaIpcGetMemHandle=3,cudaIpcOpenMemHandle=3,cudaIpcCloseMemHandle=3'`。
+日志包含入参、调用栈和返回码。导出成功时记录 handle 的指纹，打开时记录同样的
+输入指纹，打开成功时还会记录当前进程中的设备指针。可以用 handle 指纹关联同一轮
+采集里的导出和打开，再用导入进程内的设备指针关联关闭。
 
 具体的支持情况请查阅[xpu_mock.cpp](https://github.com/lipracer/cuda-rt-hook/blob/main/lib/xpu_mock.cpp)的`XpuRuntimeApiHook`
 

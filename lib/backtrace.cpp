@@ -72,6 +72,23 @@ bool CallFrames::CollectPython() {
         ~GilGuard() { PyGILState_Release(state); }
     } gil;
 
+    // A trace must preserve the caller's exception state and never leave a
+    // frame inspection error pending when returning to Python.
+    struct PythonErrorGuard {
+#if PY_VERSION_HEX >= 0x030C0000
+        PyObject* error = PyErr_GetRaisedException();
+        ~PythonErrorGuard() { PyErr_SetRaisedException(error); }
+#else
+        PyObject* type = nullptr;
+        PyObject* value = nullptr;
+        PyObject* traceback = nullptr;
+        PythonErrorGuard() { PyErr_Fetch(&type, &value, &traceback); }
+        ~PythonErrorGuard() { PyErr_Restore(type, value, traceback); }
+#endif
+    } python_error;
+    auto decref = [](auto* obj) { Py_DECREF(obj); };
+    using ObjectRef = std::unique_ptr<PyObject, decltype(decref)>;
+
     PyThreadState* tstate = PyThreadState_GET();
     python_frames_.push_back("  Python frame:");
 #if PY_VERSION_HEX < 0x03090000
@@ -80,19 +97,30 @@ bool CallFrames::CollectPython() {
         auto* code = frame->f_code;
         const int line = PyCode_Addr2Line(code, frame->f_lasti);
 #else
-    auto decref = [](auto* obj) { Py_DECREF(obj); };
     using FrameRef = std::unique_ptr<PyFrameObject, decltype(decref)>;
     using CodeRef = std::unique_ptr<PyCodeObject, decltype(decref)>;
     FrameRef frame(PyThreadState_GetFrame(tstate), decref);
     while (frame) {
-        CodeRef code(PyFrame_GetCode(frame.get()), decref);
+        CodeRef code_ref(PyFrame_GetCode(frame.get()), decref);
+        auto* code = code_ref.get();
         const int line = PyFrame_GetLineNumber(frame.get());
 #endif
-        const char* filename = PyUnicode_AsUTF8(code->co_filename);
-        const char* funcname = PyUnicode_AsUTF8(code->co_name);
-        std::stringstream ss;
-        ss << "    " << filename << "(" << line << "): " << funcname;
-        python_frames_.push_back(ss.str());
+        auto* code_object = reinterpret_cast<PyObject*>(code);
+        ObjectRef filename(PyObject_GetAttrString(code_object, "co_filename"),
+                           decref);
+        ObjectRef funcname(PyObject_GetAttrString(code_object, "co_name"),
+                           decref);
+        const char* path =
+            filename ? PyUnicode_AsUTF8(filename.get()) : nullptr;
+        const char* name =
+            funcname ? PyUnicode_AsUTF8(funcname.get()) : nullptr;
+        if (path && name) {
+            std::stringstream ss;
+            ss << "    " << path << "(" << line << "): " << name;
+            python_frames_.push_back(ss.str());
+        } else {
+            PyErr_Clear();
+        }
 #if PY_VERSION_HEX < 0x03090000
         frame = frame->f_back;
 #else
