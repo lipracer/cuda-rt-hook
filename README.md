@@ -109,6 +109,14 @@ cuda_mock.xpu_initialize_with_hooks(
 输入指纹，打开成功时还会记录当前进程中的设备指针。可以用 handle 指纹关联同一轮
 采集里的导出和打开，再用导入进程内的设备指针关联关闭。
 
+新版内置 Runtime hook 也覆盖常用 stream、event、stream-ordered memory、
+kernel launch 和 CUDA Graph 接口。将对应符号加入 `HOOK_ENABLE_TRACE`，
+例如 `cudaStreamCreateWithFlags=3,cudaEventRecord=3,cudaMallocAsync=3,cudaLaunchKernel=3,cudaGraphLaunch=3`。
+这些接口的 trace 包含入参、调用栈和返回码。成功创建的 stream、event、graph、
+graph exec 以及异步分配的指针可在返回日志中读取。
+`cudaLaunchKernel` 系列记录 grid、block、动态共享内存大小、stream 和参数数组地址。
+`cudaLaunchKernelExC` 记录 launch config 和参数数组地址。
+
 具体的支持情况请查阅[xpu_mock.cpp](https://github.com/lipracer/cuda-rt-hook/blob/main/lib/xpu_mock.cpp)的`XpuRuntimeApiHook`
 
 ### 功能1: 统计各个so库调用Runtime接口的次数和总耗时

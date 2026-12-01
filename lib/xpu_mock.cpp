@@ -248,6 +248,135 @@ DEF_FUNCTION_INT(cudaIpcCloseMemHandle, void* devPtr) {
     return result;
 }
 
+int trace_runtime_result(const char* api, int status) {
+    if (enable_log_backtrace(api) & 0b10) {
+        MLOG(TRACE, WARN) << api << " returned " << status;
+    }
+    return status;
+}
+
+template <typename T>
+int trace_runtime_result(const char* api, int status, const T* output,
+                         const char* type) {
+    if (enable_log_backtrace(api) & 0b10) {
+        std::ostringstream record;
+        record << api << " returned " << status;
+        if (status == 0 && output) {
+            record << " out0:" << *output << '(' << type << ')';
+        }
+        MLOG(TRACE, WARN) << record.str();
+    }
+    return status;
+}
+
+#define TRACE_CUDA_API(name, declaration, arguments)                 \
+    int(*origin_##name) declaration = nullptr;                       \
+    int name declaration {                                           \
+        return trace_runtime_result(#name, origin_##name arguments); \
+    }
+
+#define TRACE_CUDA_OUTPUT(name, declaration, arguments, output, type)       \
+    int(*origin_##name) declaration = nullptr;                              \
+    int name declaration {                                                  \
+        return trace_runtime_result(#name, origin_##name arguments, output, \
+                                    type);                                  \
+    }
+
+TRACE_CUDA_OUTPUT(cudaStreamCreate, (void** stream), (stream), stream,
+                  "cudaStream_t")
+TRACE_CUDA_OUTPUT(cudaStreamCreateWithFlags,
+                  (void** stream, unsigned int flags), (stream, flags), stream,
+                  "cudaStream_t")
+TRACE_CUDA_OUTPUT(cudaStreamCreateWithPriority,
+                  (void** stream, unsigned int flags, int priority),
+                  (stream, flags, priority), stream, "cudaStream_t")
+TRACE_CUDA_API(cudaStreamDestroy, (void* stream), (stream))
+TRACE_CUDA_API(cudaStreamSynchronize, (void* stream), (stream))
+TRACE_CUDA_API(cudaStreamQuery, (void* stream), (stream))
+TRACE_CUDA_API(cudaStreamWaitEvent,
+               (void* stream, void* event, unsigned int flags),
+               (stream, event, flags))
+TRACE_CUDA_API(cudaStreamBeginCapture, (void* stream, int mode), (stream, mode))
+TRACE_CUDA_OUTPUT(cudaStreamEndCapture, (void* stream, void** graph),
+                  (stream, graph), graph, "cudaGraph_t")
+TRACE_CUDA_OUTPUT(cudaStreamIsCapturing, (void* stream, int* status),
+                  (stream, status), status, "cudaStreamCaptureStatus")
+
+TRACE_CUDA_OUTPUT(cudaEventCreate, (void** event), (event), event,
+                  "cudaEvent_t")
+TRACE_CUDA_OUTPUT(cudaEventCreateWithFlags, (void** event, unsigned int flags),
+                  (event, flags), event, "cudaEvent_t")
+TRACE_CUDA_API(cudaEventDestroy, (void* event), (event))
+TRACE_CUDA_API(cudaEventRecord, (void* event, void* stream), (event, stream))
+TRACE_CUDA_API(cudaEventRecordWithFlags,
+               (void* event, void* stream, unsigned int flags),
+               (event, stream, flags))
+TRACE_CUDA_API(cudaEventSynchronize, (void* event), (event))
+TRACE_CUDA_API(cudaEventQuery, (void* event), (event))
+TRACE_CUDA_OUTPUT(cudaEventElapsedTime, (float* ms, void* start, void* end),
+                  (ms, start, end), ms, "float")
+
+TRACE_CUDA_OUTPUT(cudaMallocAsync, (void** ptr, size_t size, void* stream),
+                  (ptr, size, stream), ptr, "void*")
+TRACE_CUDA_OUTPUT(cudaMallocFromPoolAsync,
+                  (void** ptr, size_t size, void* pool, void* stream),
+                  (ptr, size, pool, stream), ptr, "void*")
+TRACE_CUDA_API(cudaFreeAsync, (void* ptr, void* stream), (ptr, stream))
+TRACE_CUDA_API(cudaMemsetAsync,
+               (void* ptr, int value, size_t size, void* stream),
+               (ptr, value, size, stream))
+
+// The Runtime passes dim3 by value as three 32-bit unsigned integers.
+struct CudaDim3 {
+    unsigned int x, y, z;
+};
+
+static_assert(sizeof(CudaDim3) == 12);
+
+std::string kernel_launch_args(const void* function, CudaDim3 grid,
+                               CudaDim3 block, void** arguments,
+                               size_t shared_memory, void* stream) {
+    std::ostringstream record;
+    record << "arg0:" << function << "(void const*) arg1:" << grid.x << 'x'
+           << grid.y << 'x' << grid.z << "(dim3) arg2:" << block.x << 'x'
+           << block.y << 'x' << block.z << "(dim3) arg3:" << arguments
+           << "(void**) arg4:" << shared_memory << "(size_t) arg5:" << stream
+           << "(cudaStream_t)";
+    return record.str();
+}
+
+TRACE_CUDA_API(cudaLaunchKernel,
+               (const void* function, CudaDim3 grid, CudaDim3 block,
+                void** arguments, size_t shared_memory, void* stream),
+               (function, grid, block, arguments, shared_memory, stream))
+TRACE_CUDA_API(cudaLaunchKernel_ptsz,
+               (const void* function, CudaDim3 grid, CudaDim3 block,
+                void** arguments, size_t shared_memory, void* stream),
+               (function, grid, block, arguments, shared_memory, stream))
+TRACE_CUDA_API(cudaLaunchCooperativeKernel,
+               (const void* function, CudaDim3 grid, CudaDim3 block,
+                void** arguments, size_t shared_memory, void* stream),
+               (function, grid, block, arguments, shared_memory, stream))
+TRACE_CUDA_API(cudaLaunchKernelExC,
+               (const void* config, const void* function, void** arguments),
+               (config, function, arguments))
+
+TRACE_CUDA_OUTPUT(cudaGraphCreate, (void** graph, unsigned int flags),
+                  (graph, flags), graph, "cudaGraph_t")
+TRACE_CUDA_API(cudaGraphDestroy, (void* graph), (graph))
+TRACE_CUDA_OUTPUT(cudaGraphInstantiateWithFlags,
+                  (void** exec, void* graph, unsigned long long flags),
+                  (exec, graph, flags), exec, "cudaGraphExec_t")
+TRACE_CUDA_OUTPUT(cudaGraphInstantiateWithParams,
+                  (void** exec, void* graph, void* params),
+                  (exec, graph, params), exec, "cudaGraphExec_t")
+TRACE_CUDA_API(cudaGraphLaunch, (void* exec, void* stream), (exec, stream))
+TRACE_CUDA_API(cudaGraphUpload, (void* exec, void* stream), (exec, stream))
+TRACE_CUDA_API(cudaGraphExecDestroy, (void* exec), (exec))
+
+#undef TRACE_CUDA_API
+#undef TRACE_CUDA_OUTPUT
+
 /// need gcc version > 9.0
 /// #define BUILD_FEATURE(name) hook::FHookFeature(STR_TO_TYPE(#name), &name,
 /// &origin_##name)
@@ -262,7 +391,7 @@ class XpuRuntimeApiHook : public hook::HookInstallerWrap<XpuRuntimeApiHook> {
     }
 
     // need gcc version > 9.0
-    hook::HookFeature symbols[17] = {
+    hook::HookFeature symbols[50] = {
         BUILD_FEATURE(xpu_malloc),
         BUILD_FEATURE(xpu_free),
         BUILD_FEATURE(xpu_current_device),
@@ -291,6 +420,40 @@ class XpuRuntimeApiHook : public hook::HookInstallerWrap<XpuRuntimeApiHook> {
         BUILD_FEATURE(cudaIpcGetMemHandle).setArgsParser(&ipc_get_args),
         BUILD_FEATURE(cudaIpcOpenMemHandle).setArgsParser(&ipc_open_args),
         BUILD_FEATURE(cudaIpcCloseMemHandle),
+        BUILD_FEATURE(cudaStreamCreate),
+        BUILD_FEATURE(cudaStreamCreateWithFlags),
+        BUILD_FEATURE(cudaStreamCreateWithPriority),
+        BUILD_FEATURE(cudaStreamDestroy),
+        BUILD_FEATURE(cudaStreamSynchronize),
+        BUILD_FEATURE(cudaStreamQuery),
+        BUILD_FEATURE(cudaStreamWaitEvent),
+        BUILD_FEATURE(cudaStreamBeginCapture),
+        BUILD_FEATURE(cudaStreamEndCapture),
+        BUILD_FEATURE(cudaStreamIsCapturing),
+        BUILD_FEATURE(cudaEventCreate),
+        BUILD_FEATURE(cudaEventCreateWithFlags),
+        BUILD_FEATURE(cudaEventDestroy),
+        BUILD_FEATURE(cudaEventRecord),
+        BUILD_FEATURE(cudaEventRecordWithFlags),
+        BUILD_FEATURE(cudaEventSynchronize),
+        BUILD_FEATURE(cudaEventQuery),
+        BUILD_FEATURE(cudaEventElapsedTime),
+        BUILD_FEATURE(cudaMallocAsync),
+        BUILD_FEATURE(cudaMallocFromPoolAsync),
+        BUILD_FEATURE(cudaFreeAsync),
+        BUILD_FEATURE(cudaMemsetAsync),
+        BUILD_FEATURE(cudaLaunchKernel).setArgsParser(&kernel_launch_args),
+        BUILD_FEATURE(cudaLaunchKernel_ptsz).setArgsParser(&kernel_launch_args),
+        BUILD_FEATURE(cudaLaunchCooperativeKernel)
+            .setArgsParser(&kernel_launch_args),
+        BUILD_FEATURE(cudaLaunchKernelExC),
+        BUILD_FEATURE(cudaGraphCreate),
+        BUILD_FEATURE(cudaGraphDestroy),
+        BUILD_FEATURE(cudaGraphInstantiateWithFlags),
+        BUILD_FEATURE(cudaGraphInstantiateWithParams),
+        BUILD_FEATURE(cudaGraphLaunch),
+        BUILD_FEATURE(cudaGraphUpload),
+        BUILD_FEATURE(cudaGraphExecDestroy),
     };
 
     void onSuccess() { LOG(INFO) << "install " << curSymName() << " success"; }
