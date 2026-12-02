@@ -47,5 +47,6 @@ for name in ("cuda_initialize", "cuda_initialize_with_hooks"):
     assert callable(getattr(cuda_mock, name))
     assert callable(getattr(cuda_mock.cuda_mock_impl, name))
 assert torch.after_import, "wheel .pth did not activate the callback after importing Torch"
+assert cuda_mock.backtrace_add_test(2, 3) == 5, "native extension smoke test failed"
 print("Verified cuda-mock", dist.version)
 PY
