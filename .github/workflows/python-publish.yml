@@ -28,6 +28,8 @@ jobs:
           - cp312-cp312
           - cp313-cp313
           - cp313-cp313t
+          - cp314-cp314
+          - cp315-cp315
           - pp310-pypy310_pp73
         include:
           # These ABIs are no longer in the current manylinux interpreter catalog.
