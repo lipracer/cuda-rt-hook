@@ -33,6 +33,18 @@ def internal_install_hook_regex(*args):
 def xpu_initialize():
     return cuda_mock_impl.xpu_initialize()
 
+def cuda_initialize():
+    """Install built-in CUDA Runtime hooks."""
+    install = cuda_mock_impl.cuda_initialize
+    install.restype = None
+    install()
+
+def xpu_only_initialize():
+    """Install built-in XPU Runtime hooks."""
+    install = cuda_mock_impl.xpu_only_initialize
+    install.restype = None
+    install()
+
 def xpu_initialize_with_hooks(target_lib, hooker_lib, replacements):
     """Install built-in Runtime hooks and a symbol mapping in one scan.
 
@@ -40,9 +52,17 @@ def xpu_initialize_with_hooks(target_lib, hooker_lib, replacements):
     replacements maps imported symbol names to exports in hooker_lib.
     Call after importing the libraries whose calls should be traced.
     """
+    _initialize_with_hooks(cuda_mock_impl.xpu_initialize_with_hooks,
+                           target_lib, hooker_lib, replacements)
+
+def cuda_initialize_with_hooks(target_lib, hooker_lib, replacements):
+    """Install built-in CUDA hooks and the explicit symbol mapping in one scan."""
+    _initialize_with_hooks(cuda_mock_impl.cuda_initialize_with_hooks,
+                           target_lib, hooker_lib, replacements)
+
+def _initialize_with_hooks(install, target_lib, hooker_lib, replacements):
     symbols = convert_arg_list_of_str(list(replacements))
     names = convert_arg_list_of_str(list(replacements.values()))
-    install = cuda_mock_impl.xpu_initialize_with_hooks
     install.argtypes = [ctypes.c_char_p, ctypes.c_char_p,
                         ctypes.POINTER(ctypes.c_char_p),
                         ctypes.POINTER(ctypes.c_char_p)]

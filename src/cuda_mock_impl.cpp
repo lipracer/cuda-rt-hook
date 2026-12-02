@@ -88,12 +88,28 @@ HOOK_API void xpu_initialize() {  // hooker = "profile"
     __runtimeapi_hook_initialize();
 }
 
+HOOK_API void cuda_initialize() {
+    __runtimeapi_hook_initialize(RuntimeApiFamily::CUDA);
+}
+
+HOOK_API void xpu_only_initialize() {
+    __runtimeapi_hook_initialize(RuntimeApiFamily::XPU);
+}
+
 HOOK_API void xpu_initialize_with_hooks(HookString_t targetLib,
                                         HookString_t hookerLibPath,
                                         const HookString_t* symbols,
                                         const HookString_t* replacementNames) {
     dh_runtimeapi_hook_initialize_with_hooks(targetLib, hookerLibPath, symbols,
                                              replacementNames);
+}
+
+HOOK_API void cuda_initialize_with_hooks(HookString_t targetLib,
+                                         HookString_t hookerLibPath,
+                                         const HookString_t* symbols,
+                                         const HookString_t* replacementNames) {
+    dh_cuda_runtimeapi_hook_initialize_with_hooks(targetLib, hookerLibPath,
+                                                  symbols, replacementNames);
 }
 
 /*
