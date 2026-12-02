@@ -1,63 +1,51 @@
 #!/bin/bash
 
-set -e
+set -euo pipefail
 
-# git submodule update --init --recursive
+abi="${1:?pass a manylinux Python ABI}"
+python_bin="/opt/python/$abi/bin"
+if [[ ! -x "$python_bin/python" ]]; then
+    manylinux-interpreters ensure "$abi"
+fi
+export PATH="$python_bin:$PATH"
+export PUBLISH_BUILD=1
+export PYTHON_INCLUDE_DIR
+export PYTHON_LIBRARY
+PYTHON_INCLUDE_DIR="$(python -c "import sysconfig; print(sysconfig.get_path('include'))")"
+PYTHON_LIBRARY="$(python -c "import sysconfig; print(sysconfig.get_config_var('LIBDIR'))")"
 
-set -e -u -x
+temp_dir="$(mktemp -d)"
+trap 'rm -rf -- "$temp_dir"' EXIT
+cd /io
+mkdir -p dist
+python -m pip install setuptools wheel
+python -m pip wheel --no-build-isolation --no-deps . -w "$temp_dir"
+auditwheel repair "$temp_dir"/*.whl --plat "$PLAT" -w dist
 
-# if command -v apt &> /dev/null; then
-#     apt install -y cmake
-# elif command -v yum &> /dev/null; then
-#     yum install -y cmake
-# else
-#     echo "unknown os!"
-# fi
+python -m venv "$temp_dir/venv"
+verify_python="$temp_dir/venv/bin/python"
+"$verify_python" -m pip install --no-index --no-deps /io/dist/*.whl
 
-# if [ -d "/io/dist" ]; then
-#     rm -rf /io/dist    
-# fi
-mkdir -p /io/dist
+cd "$temp_dir"
+printf 'loaded = True\nafter_import = False\n' > torch.py
+cat > wheel_probe.py <<'PY'
+import torch
 
-function repair_wheel {
-    wheel="$1"
-    if ! auditwheel show "$wheel"; then
-        echo "Skipping non-platform wheel $wheel"
-    else
-        auditwheel repair "$wheel" --plat "$PLAT" -w /io/dist/
-    fi
-}
+def start():
+    assert torch.loaded
+    torch.after_import = True
+PY
+CUDA_RT_HOOK_AFTER_TORCH=wheel_probe:start "$verify_python" - <<'PY'
+from importlib.metadata import distribution
+import cuda_mock
+import torch
 
-# Compile wheels
-for PYBIN in /opt/python/*/bin; do
-
-    INCLUDE_DIR=`${PYBIN}/python -c "import sysconfig; print(sysconfig.get_path('include'))"`
-    LIBRARY_DIR=`${PYBIN}/python -c "import sysconfig; print(sysconfig.get_config_var('LIBDIR'))"`
-
-    export PYTHON_INCLUDE_DIR=$INCLUDE_DIR
-    export PYTHON_LIBRARY=$LIBRARY_DIR
-    export PUBLISH_BUILD=1
-
-    rm -rf /io/build
-    pushd /io/
-        "${PYBIN}/pip" install -r requirements.txt
-        # "${PYBIN}/pip" show ninja
-
-        # "${PYBIN}/pip" wheel /io/ --no-deps -w dist/
-        "${PYBIN}/python" setup.py sdist bdist_wheel --dist-dir=tmp_dist
-    popd
-done
-
-# Bundle external shared libraries into the wheels
-for whl in /io/tmp_dist/*.whl; do
-    repair_wheel "$whl"
-done
-
-rm -rf /io/tmp_dist
-rm -rf /io/dist/*.tar.gz
-
-# python setup.py sdist bdist_wheel
-
-# new_name=`ls dist | grep whl | awk -F'-' '{print $1"-"$2"-py3-none-any.whl"}'`
-
-# ls dist | grep whl | xargs -I {} mv dist/{} dist/$new_name
+dist = distribution("cuda-mock")
+assert any(path.name == "cuda_rt_hook_bootstrap.pth" and dist.locate_file(path).is_file()
+           for path in dist.files or ())
+for name in ("cuda_initialize", "cuda_initialize_with_hooks"):
+    assert callable(getattr(cuda_mock, name))
+    assert callable(getattr(cuda_mock.cuda_mock_impl, name))
+assert torch.after_import, "wheel .pth did not activate the callback after importing Torch"
+print("Verified cuda-mock", dist.version)
+PY
