@@ -1,67 +1,67 @@
-# This workflow will upload a Python Package using Twine when a release is created
-# For more information see: https://help.github.com/en/actions/language-and-framework-guides/using-python-with-github-actions#publishing-to-package-registries
-
-# This workflow uses actions that are not certified by GitHub.
-# They are provided by a third-party and are governed by
-# separate terms of service, privacy policy, and support
-# documentation.
-
 name: Upload Python Package
 
 on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/python-publish.yml'
+      - 'script/publish-build-wheels.sh'
+      - 'pyproject.toml'
+      - 'setup.py'
   release:
     types: [published]
+
+env:
+  MANYLINUX_IMAGE: quay.io/pypa/manylinux2014_x86_64@sha256:e41a4e96b1e908740d0664bcaba34455a81c7219f0c0b3e093abdc058a52f551
+
 jobs:
-  deploy:
+  wheel:
     runs-on: ubuntu-latest
     strategy:
-          matrix:
-            include:
-              # - sudo: required
-              #   services:
-              #     - docker
-              #   env: DOCKER_IMAGE=quay.io/pypa/manylinux1_x86_64
-              #       PLAT=manylinux1_x86_64
-              # - sudo: required
-              #   services:
-              #     - docker
-              #   env: DOCKER_IMAGE=quay.io/pypa/manylinux1_i686
-              #       PRE_CMD=linux32
-              #       PLAT=manylinux1_i686
-              - sudo: required
-                services:
-                  - docker
-                env: DOCKER_IMAGE=quay.io/pypa/manylinux2014_x86_64
-                    PLAT=manylinux2014_x86_64
-
+      fail-fast: false
+      matrix:
+        abi:
+          - cp38-cp38
+          - cp39-cp39
+          - cp310-cp310
+          - cp311-cp311
+          - cp312-cp312
+          - cp313-cp313
+          - cp313-cp313t
+          - pp310-pypy310_pp73
     steps:
-    - uses: actions/checkout@v4
-      with:
-        submodules: recursive
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
 
-    # - name: pull docker0
-    #   if: contains(${{ matrix.DOCKER_IMAGE }}, "manylinux1_x86_64") }}
-    #   run: |
-    #     IMAGE=quay.io/pypa/manylinux1_x86_64
-    #     docker pull $IMAGE:latest
-    #     docker run --rm -e PLAT=manylinux1_x86_64 -v $(pwd):/io $IMAGE /io/script/build-wheels.sh
+      - name: Build, repair and smoke-test wheel
+        env:
+          PYTHON_ABI: ${{ matrix.abi }}
+        run: |
+          docker run --rm \
+            -e PLAT=manylinux2014_x86_64 -e CMAKE_BUILD_PARALLEL_LEVEL=2 \
+            -v "$PWD:/io" "$MANYLINUX_IMAGE" \
+            bash /io/script/publish-build-wheels.sh "$PYTHON_ABI"
 
-    # - name: pull docker1
-    #   if: contains(${{ matrix.DOCKER_IMAGE }}, "manylinux1_i686") }}
-    #   run: |
-    #     IMAGE=quay.io/pypa/manylinux1_i686
-    #     docker pull $IMAGE:latest
-    #     docker run --rm -e PLAT=manylinux1_i686 -v $(pwd):/io $IMAGE linux32 /io/script/build-wheels.sh   
+      - uses: actions/upload-artifact@v7
+        with:
+          name: wheel-${{ matrix.abi }}
+          path: dist/*.whl
+          if-no-files-found: error
 
-    - name: pull docker2
-      if: contains(${{ matrix.DOCKER_IMAGE }}, "manylinux2014_x86_64") }}
-      run: |
-        IMAGE=quay.io/pypa/manylinux2014_x86_64
-        docker pull $IMAGE:latest
-        docker run --rm -e PLAT=manylinux2014_x86_64 -v $(pwd):/io $IMAGE /io/script/publish-build-wheels.sh
+  publish:
+    if: github.event_name == 'release'
+    needs: wheel
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: wheel-*
+          path: dist
+          merge-multiple: true
 
-    - name: Publish package
-      uses: pypa/gh-action-pypi-publish@release/v1
-      with:
-        user: __token__
-        password: ${{ secrets.PYPI_API_TOKEN }}
+      - name: Publish package
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          user: __token__
+          password: ${{ secrets.PYPI_API_TOKEN }}
