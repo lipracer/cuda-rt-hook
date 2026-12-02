@@ -383,15 +383,51 @@ TRACE_CUDA_API(cudaGraphExecDestroy, (void* exec), (exec))
 
 #define BUILD_FEATURE(name) hook::HookFeature(#name, &name, &origin_##name)
 
-class XpuRuntimeApiHook : public hook::HookInstallerWrap<XpuRuntimeApiHook> {
+class RuntimeApiHook : public hook::HookInstallerWrap<RuntimeApiHook> {
    public:
     bool targetLib(const char* name) {
         return !adt::StringRef(name).contain("libxpurt.so") &&
                !adt::StringRef(name).contain("libcudart.so");
     }
 
-    // need gcc version > 9.0
-    hook::HookFeature symbols[50] = {
+    bool targetSym(const char* name,
+                   RuntimeApiFamily family = RuntimeApiFamily::All) {
+        if (family != RuntimeApiFamily::XPU &&
+            std::strncmp(name, "cuda", 4) == 0) {
+            feature_ = findFeature(cuda_symbols_, name);
+        } else if (family != RuntimeApiFamily::CUDA &&
+                   std::strncmp(name, "xpu_", 4) == 0) {
+            feature_ = findFeature(xpu_symbols_, name);
+        } else {
+            return false;
+        }
+        symName = name;
+        return feature_ && (!feature_->filter_ || feature_->filter_());
+    }
+
+    void* newFuncPtr(const hook::OriginalInfo& info) {
+        *feature_->oldFunc = info.oldFuncPtr;
+        if (feature_->getNewCallback_) {
+            feature_->getNewCallback_(info);
+        }
+        return feature_->getNewFunc(info.libName);
+    }
+
+    void onSuccess() { LOG(INFO) << "install " << curSymName() << " success"; }
+
+   private:
+    template <size_t N>
+    static hook::HookFeature* findFeature(hook::HookFeature (&features)[N],
+                                          const char* name) {
+        for (auto& feature : features) {
+            if (feature.symName == name) {
+                return &feature;
+            }
+        }
+        return nullptr;
+    }
+
+    hook::HookFeature xpu_symbols_[9] = {
         BUILD_FEATURE(xpu_malloc),
         BUILD_FEATURE(xpu_free),
         BUILD_FEATURE(xpu_current_device),
@@ -405,7 +441,9 @@ class XpuRuntimeApiHook : public hook::HookInstallerWrap<XpuRuntimeApiHook> {
             .setArgsParser(&launch_args_parser),
         BUILD_FEATURE(xpu_stream_create),
         BUILD_FEATURE(xpu_stream_destroy),
+    };
 
+    hook::HookFeature cuda_symbols_[41] = {
         BUILD_FEATURE(cudaMalloc)
             .setGetNewCallback([](const hook::OriginalInfo& info) {
                 malloc_get_device.store(find_cuda_get_device(info.oldFuncPtr));
@@ -456,7 +494,7 @@ class XpuRuntimeApiHook : public hook::HookInstallerWrap<XpuRuntimeApiHook> {
         BUILD_FEATURE(cudaGraphExecDestroy),
     };
 
-    void onSuccess() { LOG(INFO) << "install " << curSymName() << " success"; }
+    hook::HookFeature* feature_{nullptr};
 };
 
 struct PatchRuntimeHook : public hook::HookInstallerWrap<PatchRuntimeHook> {
@@ -502,12 +540,24 @@ struct PatchRuntimeHook : public hook::HookInstallerWrap<PatchRuntimeHook> {
 }  // namespace
 
 hook::HookInstaller runtimeapi_hook_installer() {
-    static auto install_wrap = std::make_shared<XpuRuntimeApiHook>();
-    return install_wrap->buildInstaller();
+    return runtimeapi_hook_installer(RuntimeApiFamily::All);
+}
+
+hook::HookInstaller runtimeapi_hook_installer(RuntimeApiFamily family) {
+    static auto install_wrap = std::make_shared<RuntimeApiHook>();
+    auto installer = install_wrap->buildInstaller();
+    installer.isTargetSymbol = [family](const char* name) {
+        return install_wrap->targetSym(name, family);
+    };
+    return installer;
 }
 
 void __runtimeapi_hook_initialize() {
     hook::install_hook(runtimeapi_hook_installer());
+}
+
+void __runtimeapi_hook_initialize(RuntimeApiFamily family) {
+    hook::install_hook(runtimeapi_hook_installer(family));
 }
 
 void dh_patch_runtime() { PatchRuntimeHook::instance()->install(); }

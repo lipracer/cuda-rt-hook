@@ -71,15 +71,19 @@ int cudaFree(void *ptr) { return ptr ? 0 : 9; }
 int batch_probe_one(void) { return 1; }
 int batch_probe_two(void) { return 2; }
 """)
+    xpu_provider = root / "xpu_provider.c"
+    xpu_provider.write_text("int xpu_wait(void *stream) { return 21; }\n")
     caller = root / "caller.c"
     caller.write_text("""
 #include <stddef.h>
 extern int cudaMalloc(void **, size_t);
 extern int cudaFree(void *);
+extern int xpu_wait(void *);
 extern int batch_probe_one(void);
 extern int batch_probe_two(void);
 int allocate(void **ptr, size_t bytes) { return cudaMalloc(ptr, bytes); }
 int release(void *ptr) { return cudaFree(ptr); }
+int wait_for_xpu(void) { return xpu_wait(NULL); }
 int call_one(void) { return batch_probe_one(); }
 int call_two(void) { return batch_probe_two(); }
 """)
@@ -103,8 +107,10 @@ int replace_two(void) { return __origin_batch_probe_two() + 20; }
         libs = root / scenario
         libs.mkdir()
         build(provider, libs / "libcudart.so.fixture", *flags)
+        build(xpu_provider, libs / "libxpurt.so.fixture")
         build(caller, libs / "libbatch_caller.so",
-              f"-L{libs}", "-l:libcudart.so.fixture", "-Wl,-rpath,$ORIGIN",
+              f"-L{libs}", "-l:libcudart.so.fixture", "-l:libxpurt.so.fixture",
+              "-Wl,-rpath,$ORIGIN",
               "-Wl,-z,now")
     return root
 
@@ -153,3 +159,46 @@ assert provider.get_device_calls() == int(expected_queries)
         trace="cudaMalloc=2,cudaFree=2")
     assert "cudaMalloc:" in output
     assert "cudaFree:" in output
+
+
+@pytest.mark.parametrize("mode,cuda_traced,xpu_traced", [
+    ("cuda", True, False),
+    ("xpu", False, True),
+    ("both", True, True),
+    ("split", True, True),
+    ("cuda_batch", True, False),
+])
+def test_runtime_hook_families(runtime_fixtures, mode, cuda_traced, xpu_traced):
+    output = run_python(r"""
+import ctypes
+import os
+from pathlib import Path
+import sys
+
+root = Path(sys.argv[1])
+mode = sys.argv[2]
+caller = ctypes.CDLL(str(root / "with_device/libbatch_caller.so"))
+caller.allocate.argtypes = [ctypes.POINTER(ctypes.c_void_p), ctypes.c_size_t]
+os.environ["TARGET_LIB_FILTER"] = r"/libbatch_caller[.]so$"
+import cuda_mock
+
+if mode == "both":
+    cuda_mock.xpu_initialize()
+elif mode == "cuda_batch":
+    cuda_mock.cuda_initialize_with_hooks(
+        os.environ["TARGET_LIB_FILTER"], root / "libextension.so",
+        {"batch_probe_one": "replace_one"},
+    )
+    assert caller.call_one() == 11
+else:
+    if mode in {"cuda", "split"}:
+        cuda_mock.cuda_initialize()
+    if mode in {"xpu", "split"}:
+        cuda_mock.xpu_only_initialize()
+
+ptr = ctypes.c_void_p()
+assert caller.allocate(ctypes.byref(ptr), 64) == 0 and ptr.value == 0x1234
+assert caller.wait_for_xpu() == 21
+""", runtime_fixtures, mode, trace="cudaMalloc=2,xpu_wait=2")
+    assert ("cudaMalloc:" in output) == cuda_traced
+    assert ("xpu_wait:" in output) == xpu_traced

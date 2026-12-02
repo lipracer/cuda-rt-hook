@@ -27,17 +27,19 @@ pip install dist/*.whl
 
 ## 快速开始
 
-找到Paddle/PyTorch模型的训练/推理脚本入口，在首次`import torch`/`import paddle`之后添加如下代码:
+在模型的训练或推理入口加载调用方库后，按工作负载实际调用的 Runtime API 选择安装入口。以下分别以 Paddle XPU 和使用 CUDA Runtime 的 PyTorch 为例。
 
 ```python
 import paddle
-import cuda_mock; cuda_mock.xpu_initialize() # 加入这一行
+import cuda_mock; cuda_mock.xpu_only_initialize()
 ```
 或者
 ```python
 import torch
-import cuda_mock; cuda_mock.xpu_initialize() # 加入这一行
+import cuda_mock; cuda_mock.cuda_initialize()
 ```
+
+`cuda_initialize()` 只安装内置的 `cuda*` hook，`xpu_only_initialize()` 只安装内置的 `xpu_*` hook。需要同时抓两类时，用原有的 `xpu_initialize()` 或 `xpu_initialize_with_hooks()`，它们在同一次动态库扫描中处理两类符号。安装器先看符号前缀，再匹配对应的接口表。`TARGET_LIB_FILTER` 控制参与扫描的调用方范围。
 
 根据实际的需求和场景设置cuda_mock的功能环境变量(参考[功能使用演示章节](#功能使用演示))，接着按照训练/推理脚本原有的执行方式运行脚本即可。
 
@@ -65,13 +67,13 @@ PY
 TARGET_LIB_FILTER='/lib\(c10_cuda\|torch_cuda\|torch_python\)[.]so$' python run.py
 ```
 
-用 `xpu_initialize_with_hooks()` 可以同时安装内置 Runtime hook 和同一个扩展里的多个替换符号。下例在一次遍历中处理所有目标符号。调用方正则同时受 `TARGET_LIB_FILTER` 约束。动态库需在安装前加载。
+用 `cuda_initialize_with_hooks()` 可以同时安装内置 CUDA Runtime hook 和同一个扩展里的多个替换符号。内置符号按 CUDA 前缀筛选，扩展按显式传入的符号名匹配。下例在一次遍历中处理所有目标符号。调用方正则同时受 `TARGET_LIB_FILTER` 约束。动态库需在安装前加载。
 
 ```python
 import torch
 import cuda_mock
 
-cuda_mock.xpu_initialize_with_hooks(
+cuda_mock.cuda_initialize_with_hooks(
     r'/lib\(c10_cuda\|torch_cuda\|torch_python\)[.]so$',
     '/path/to/libtrace_wrappers.so',
     {'cudaMemcpyAsync': 'trace_cudaMemcpyAsync',

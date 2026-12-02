@@ -203,10 +203,12 @@ void dh_internal_install_hook_regex(const char* srcLib, const char* targetLib,
         ->install();
 }
 
-void dh_runtimeapi_hook_initialize_with_hooks(
-    const char* targetLib, const char* hookerLibPath,
-    const HookString_t* symbols, const HookString_t* replacementNames) {
-    auto runtime = runtimeapi_hook_installer();
+static void install_runtime_hooks(RuntimeApiFamily family,
+                                  const char* targetLib,
+                                  const char* hookerLibPath,
+                                  const HookString_t* symbols,
+                                  const HookString_t* replacementNames) {
+    auto runtime = runtimeapi_hook_installer(family);
     SymbolReplacements replacements;
     for (size_t i = 0; symbols[i]; ++i) {
         replacements.emplace(symbols[i], replacementNames[i]);
@@ -218,6 +220,20 @@ void dh_runtimeapi_hook_initialize_with_hooks(
     auto extra =
         keep_regex_hook(targetLib, hookerLibPath, std::move(replacements));
     hook::install_hooks({runtime, extra->buildInstaller()});
+}
+
+void dh_runtimeapi_hook_initialize_with_hooks(
+    const char* targetLib, const char* hookerLibPath,
+    const HookString_t* symbols, const HookString_t* replacementNames) {
+    install_runtime_hooks(RuntimeApiFamily::All, targetLib, hookerLibPath,
+                          symbols, replacementNames);
+}
+
+void dh_cuda_runtimeapi_hook_initialize_with_hooks(
+    const char* targetLib, const char* hookerLibPath,
+    const HookString_t* symbols, const HookString_t* replacementNames) {
+    install_runtime_hooks(RuntimeApiFamily::CUDA, targetLib, hookerLibPath,
+                          symbols, replacementNames);
 }
 
 struct DHPythonHook : public hook::HookInstallerWrap<DHPythonHook> {
