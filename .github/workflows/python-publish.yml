@@ -29,6 +29,12 @@ jobs:
           - cp313-cp313
           - cp313-cp313t
           - pp310-pypy310_pp73
+        include:
+          # These ABIs are no longer in the current manylinux interpreter catalog.
+          - abi: cp38-cp38
+            image: quay.io/pypa/manylinux2014_x86_64@sha256:9bc3d6107261c6d6bdd28512778d7b5c2d57f79f5baa5ad4a3533026e4a4237d
+          - abi: cp313-cp313t
+            image: quay.io/pypa/manylinux2014_x86_64@sha256:9bc3d6107261c6d6bdd28512778d7b5c2d57f79f5baa5ad4a3533026e4a4237d
     steps:
       - uses: actions/checkout@v4
         with:
@@ -37,10 +43,11 @@ jobs:
       - name: Build, repair and smoke-test wheel
         env:
           PYTHON_ABI: ${{ matrix.abi }}
+          WHEEL_IMAGE: ${{ matrix.image || env.MANYLINUX_IMAGE }}
         run: |
           docker run --rm \
             -e PLAT=manylinux2014_x86_64 -e CMAKE_BUILD_PARALLEL_LEVEL=2 \
-            -v "$PWD:/io" "$MANYLINUX_IMAGE" \
+            -v "$PWD:/io" "$WHEEL_IMAGE" \
             bash /io/script/publish-build-wheels.sh "$PYTHON_ABI"
 
       - uses: actions/upload-artifact@v7
