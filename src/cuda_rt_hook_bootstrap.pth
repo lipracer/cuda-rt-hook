@@ -1,0 +1,1 @@
+import os; os.environ.get("CUDA_RT_HOOK_AFTER_TORCH") and __import__("cuda_rt_hook_bootstrap").register_from_environment()

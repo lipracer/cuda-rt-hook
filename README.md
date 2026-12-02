@@ -43,6 +43,25 @@ import cuda_mock; cuda_mock.cuda_initialize()
 
 根据实际的需求和场景设置cuda_mock的功能环境变量(参考[功能使用演示章节](#功能使用演示))，接着按照训练/推理脚本原有的执行方式运行脚本即可。
 
+### 可选的 Python worker 自动启动
+
+包含此功能的 wheel 会安装 `cuda_rt_hook_bootstrap.pth` 到 site-packages。给任务的启动环境设置
+`CUDA_RT_HOOK_AFTER_TORCH=模块:函数` 后，每个启用该入口的 Python 解释器会在首次
+成功导入 Torch 后调用一次该函数。默认不开启。回调可按角色和 rank 配置日志与调用方白名单，再安装 hook。
+
+```bash
+CUDA_RT_HOOK_AFTER_TORCH=cuda_mock:xpu_initialize \
+    HOOK_ENABLE_TRACE=cudaMalloc=3 python run.py
+```
+
+需要多进程各自落盘时，由回调为本进程设置 `LOG_OUTPUT_PATH` 等选项，再首次导入
+`cuda_mock`。框架在更晚时间才提供 rank 或加载目标动态库时，在 worker 就绪处显式
+安装。已开启多线程或 CUDA 的父进程不适合用 fork 继承采集器，使用新 Python
+解释器或框架提供的启动方式。
+
+自动入口需要解释器处理 `.pth`，例如正常安装 wheel，或显式对解包目录调用 `site.addsitedir()`。只配置 `PYTHONPATH` 会让模块可导入。
+子进程要在自己的环境里启用这个入口。回调失败时记录错误，Torch 的导入仍可继续。
+
 ### 动态库白名单和批量安装
 
 在目标 Linux 容器中确认实际加载的调用方库。例如 PyTorch 工作负载可以先用相同的 Python 环境执行下列命令。自定义扩展也应在该进程中先导入，再检查映射。

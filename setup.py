@@ -1,5 +1,6 @@
 from setuptools import setup, Extension, find_packages
 from setuptools.command.build_ext import build_ext
+from setuptools.command.build_py import build_py
 import sys
 import setuptools
 import os
@@ -51,6 +52,12 @@ class CMakeBuild(build_ext):
         subprocess.check_call(['cmake', '--build', '.'], cwd=build_dir)
         subprocess.check_call([f'{install_cmd}', 'install'], cwd=build_dir)
 
+class BuildPy(build_py):
+    def run(self):
+        super().run()
+        self.copy_file(os.path.join(script_dir, "src", "cuda_rt_hook_bootstrap.pth"),
+                       os.path.join(self.build_lib, "cuda_rt_hook_bootstrap.pth"))
+
 setup(
     name="cuda-mock",
     version="1.1.3",
@@ -63,7 +70,8 @@ setup(
     url="https://github.com/lipracer/torch-cuda-mock",
 
     ext_modules=[CMakeExtension('cuda_mock_impl', sourcedir='.')],
-    cmdclass=dict(build_ext=CMakeBuild),
+    cmdclass=dict(build_ext=CMakeBuild, build_py=BuildPy),
+    py_modules=['cuda_rt_hook_bootstrap'],
     packages=find_packages(where='src'),
     package_dir={'': 'src'},
     package_data={'' : ['*']},

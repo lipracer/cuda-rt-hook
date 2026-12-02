@@ -42,6 +42,13 @@ jobs:
         python setup.py sdist bdist_wheel
         ls dist
         pip install --force-reinstall dist/*.whl
+        python - <<'PY'
+        from importlib.metadata import distribution
+
+        package = distribution("cuda-mock")
+        bootstrap = [entry for entry in package.files or () if entry.name == "cuda_rt_hook_bootstrap.pth"]
+        assert len(bootstrap) == 1 and package.locate_file(bootstrap[0]).is_file()
+        PY
         pip install -r test/py_test/requirements.txt
         pytest test
 

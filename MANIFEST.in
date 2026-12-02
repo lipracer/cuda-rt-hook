@@ -1,1 +1,2 @@
 recursive-include include *.*
+include src/cuda_rt_hook_bootstrap.pth
