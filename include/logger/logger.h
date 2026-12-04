@@ -1,5 +1,7 @@
 #pragma once
 
+#include <array>
+#include <atomic>
 #include <cassert>
 #include <chrono>
 #include <cstdlib>
@@ -256,6 +258,7 @@ class LogStream {
    public:
     static LogStream& instance(const LogConfig& cfg = {});
     static std::thread::id threadId();
+    static bool setProcessLogLevel(const char* level, const char* module);
 
     LogStream(std::shared_ptr<LogConsumer>& logConsumer,
               const std::shared_ptr<LogConfig>& cfg);
@@ -263,9 +266,10 @@ class LogStream {
 
     void flush();
 
-    LogLevel getLevel() const { return level_; }
+    LogLevel getLevel() const { return process_level_.resolve(level_); }
     LogLevel getModuleLevel(LogModule m) const {
-        return module_set_[static_cast<int>(m)];
+        auto index = static_cast<size_t>(m);
+        return process_modules_[index].resolve(module_set_[index]);
     }
 
     void setLevel(LogLevel level) { level_ = level; }
@@ -274,7 +278,8 @@ class LogStream {
     }
 
     bool IsModuleEnable(size_t m, size_t l) {
-        return l >= static_cast<size_t>(module_set_[m]);
+        return l >=
+               static_cast<size_t>(getModuleLevel(static_cast<LogModule>(m)));
     }
 
     const char* getStrLevel(LogLevel level) {
@@ -303,6 +308,18 @@ class LogStream {
     const std::string& logHeader() { return logHeader_; }
 
    private:
+    struct LevelOverride {
+        std::atomic<LogLevel> value{LogLevel::last};
+
+        LogLevel resolve(LogLevel fallback) const {
+            auto level = value.load(std::memory_order_relaxed);
+            return level == LogLevel::last ? fallback : level;
+        }
+    };
+
+    static LevelOverride process_level_;
+    static std::array<LevelOverride, static_cast<size_t>(LogModule::last) + 1>
+        process_modules_;
     LogLevel level_ = LogLevel::warning;
     std::stringstream ss_;
     std::shared_ptr<LogConsumer> logConsumer_;

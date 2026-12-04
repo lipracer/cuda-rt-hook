@@ -236,6 +236,10 @@ HOOK_API void py_log_info(HookString_t str) { MLOG(PYTHON, INFO) << str; }
 HOOK_API void py_log_warn(HookString_t str) { MLOG(PYTHON, WARN) << str; }
 HOOK_API void py_log_error(HookString_t str) { MLOG(PYTHON, ERROR) << str; }
 
+HOOK_API int py_set_log_level(HookString_t level, HookString_t module) {
+    return logger::LogStream::setProcessLogLevel(level, module) ? 0 : -1;
+}
+
 HOOK_API HookString_t py_build_version_str() {
     return get_build_python_string_version();
 }

@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cerrno>
 #include <chrono>
 #include <condition_variable>
 #include <csignal>
@@ -71,14 +72,8 @@ std::string getFileName(const std::string& path) {
     ::localtime_r(&in_time_t, &structTime);
     ss << "hook-";
     ss << getpid() << '-' << std::this_thread::get_id() << "-"
-       << std::put_time(&structTime, "%Y-%m-%d-%X") << ".log";
-    auto result = ss.str();
-    for (auto& it : result) {
-        if (it == ':') {
-            it = '-';
-        }
-    }
-    return result;
+       << std::put_time(&structTime, "%Y-%m-%d-%H-%M-%S") << ".log";
+    return ss.str();
 }
 
 SimpleStringRef::SimpleStringRef(const char* str, size_t size) : size_(size) {
@@ -240,16 +235,17 @@ void regist_on_exit(const std::function<void(void)>& OnExit) {
     LogStreamCollection::instance().regist_on_exit(OnExit);
 }
 
-static bool checkPathNotExistCreateIt(const std::string& path) {
-    if (access(path.c_str(), F_OK) == -1) {
-        fprintf(stderr, "%s not exist try create it!\n", path.c_str());
-        std::string cmd = ("mkdir -p ");
-        cmd += path;
-        if (std::system(cmd.c_str())) {
+static bool ensureLogDirectory(const std::string& path) {
+    for (auto end = path.find('/', 1); end != std::string::npos;
+         end = path.find('/', end + 1)) {
+        if (mkdir(path.substr(0, end).c_str(), 0777) != 0 && errno != EEXIST) {
             return false;
         }
     }
-    return true;
+    if (mkdir(path.c_str(), 0777) == 0) return true;
+    struct stat info {};
+    return errno == EEXIST && stat(path.c_str(), &info) == 0 &&
+           S_ISDIR(info.st_mode);
 }
 
 const struct {
@@ -270,9 +266,11 @@ class LogConsumer : public std::enable_shared_from_this<LogConsumer> {
           exit_(false),
           cfg_(cfg) {
         tmpBuffer_.resize(256);
-        auto path = hook::get_env_value<std::string>(env_mgr::LOG_OUTPUT_PATH);
-        if (!path.empty()) {
-            if (!checkPathNotExistCreateIt(path)) {
+        const auto* output =
+            hook::get_env_value<const char*>(env_mgr::LOG_OUTPUT_PATH);
+        if (cfg->mode == LogConfig::kAsync && output && *output) {
+            std::string path(output);
+            if (!ensureLogDirectory(path)) {
                 fprintf(stderr, "%s not exist and try create fail!\n",
                         path.c_str());
             } else {
@@ -402,6 +400,8 @@ class LogConsumer : public std::enable_shared_from_this<LogConsumer> {
 
     StringQueue& queue() { return buf_; }
 
+    const std::shared_ptr<LogConfig>& config() const { return cfg_; }
+
    private:
     std::mutex mtx_;
     StringQueue buf_;
@@ -468,7 +468,7 @@ LogStream& LogStream::instance(const LogConfig& cfg) {
     //     std::make_unique<LogStream>(gLogConsumer);
 
     static thread_local LogStream* __instance =
-        new LogStream(gLogConsumer, sp_cfg);
+        new LogStream(gLogConsumer, gLogConsumer->config());
     gLogConsumer->notify();
 
     for (auto& sig : kFailureSignals) {
@@ -482,7 +482,7 @@ void setLoggerLevel(
     LogLevel& level_) {
     adt::StringRef envValue =
         hook::get_env_value<adt::StringRef>(env_mgr::LOG_LEVEL);
-    adt::StringRef mainLeveleStr, modulesStr;
+    adt::StringRef mainLevelStr, modulesStr;
     for (auto m = LogModuleHelper::begin(); m != LogModuleHelper::end(); ++m) {
         if (envValue.startsWith(*m)) {
             modulesStr = envValue;
@@ -490,11 +490,12 @@ void setLoggerLevel(
         }
     }
     if (modulesStr.empty()) {
+        mainLevelStr = envValue;
         size_t index = 0;
         for (auto chr : envValue) {
             if (chr == ',') {
                 modulesStr = envValue.slice(index + 1);
-                mainLeveleStr = envValue.slice(0, index);
+                mainLevelStr = envValue.slice(0, index);
                 break;
             }
             index++;
@@ -517,7 +518,31 @@ void setLoggerLevel(
             module_set_[IntModule] = iter->second;
         }
     }
-    level_ = hook::str2value<logger::LogLevel>()(mainLeveleStr);
+    level_ = hook::str2value<logger::LogLevel>()(mainLevelStr);
+}
+
+LogStream::LevelOverride LogStream::process_level_{};
+std::array<LogStream::LevelOverride, static_cast<size_t>(LogModule::last) + 1>
+    LogStream::process_modules_{};
+
+bool LogStream::setProcessLogLevel(const char* level, const char* module) {
+    LogLevel selected = LogLevel::last;
+    if (level) {
+        const auto& names = gLoggerLevelStringSet();
+        const auto last = names.begin() + static_cast<size_t>(LogLevel::last);
+        const auto found = std::find(names.begin(), last, level);
+        if (found == last) return false;
+        selected = static_cast<LogLevel>(found - names.begin());
+    }
+    auto* setting = &process_level_;
+    if (module) {
+        int index = LogModuleHelper::strToEnum(module);
+        if (index < 0 || index >= static_cast<int>(LogModule::last))
+            return false;
+        setting = &process_modules_[static_cast<size_t>(index)];
+    }
+    setting->value.store(selected, std::memory_order_relaxed);
+    return true;
 }
 
 LogStream::LogStream(std::shared_ptr<LogConsumer>& logConsumer,

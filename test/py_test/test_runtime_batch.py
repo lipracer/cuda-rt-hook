@@ -161,6 +161,31 @@ assert provider.get_device_calls() == int(expected_queries)
     assert "cudaFree:" in output
 
 
+def test_python_can_enable_native_profile_logs(runtime_fixtures):
+    output = run_python(r"""
+import ctypes
+import os
+from pathlib import Path
+import sys
+
+import cuda_mock
+
+caller = ctypes.CDLL(str(Path(sys.argv[1]) / "with_device/libbatch_caller.so"))
+caller.allocate.argtypes = [ctypes.POINTER(ctypes.c_void_p), ctypes.c_size_t]
+caller.release.argtypes = [ctypes.c_void_p]
+os.environ["TARGET_LIB_FILTER"] = r"/libbatch_caller[.]so$"
+cuda_mock.cuda_initialize()
+
+for level in (None, "INFO", None):
+    cuda_mock.set_log_level(level, module="PROFILE")
+    ptr = ctypes.c_void_p()
+    assert caller.allocate(ctypes.byref(ptr), 64) == 0
+    assert caller.release(ptr) == 0
+""", runtime_fixtures)
+    assert output.count("cudaMalloc costs ") == 1
+    assert output.count("cudaFree costs ") == 1
+
+
 @pytest.mark.parametrize("mode,cuda_traced,xpu_traced", [
     ("cuda", True, False),
     ("xpu", False, True),

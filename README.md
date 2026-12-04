@@ -234,6 +234,30 @@ HOOK_ENABLE_TRACE=xpu_malloc=0x2 python run.py
   - 各个日志模块的默认日志级别: WARN
 - **说明**: 设置全局和各个日志模块的日志级别
 
+### 从 Python 设置日志
+
+在进程首次加载 `cuda_mock` 前，通过启动接口设置日志级别、模块过滤、同步模式和输出目录。日志文件按进程生成。
+
+```python
+from cuda_rt_hook_bootstrap import configure_logging
+
+configure_logging(
+    level="WARN",
+    modules={"PROFILE": "INFO", "TRACE": "WARN"},
+    sync=False,
+    output_dir="/tmp/runtime-logs",
+)
+
+import torch
+import cuda_mock
+
+cuda_mock.cuda_initialize()
+```
+
+同步模式写入标准输出。需要落盘时使用 `sync=False`。传入 `level` 或 `modules` 会替换 `LOG_LEVEL`，未指定的级别默认为 `WARN`。
+
+导入后可用 `cuda_mock.set_log_level("INFO", module="PROFILE")` 动态调整当前进程所有线程。省略 `module` 时设置无模块标签的日志级别，传入 `None` 恢复相应的启动级别。每个 worker 进程独立配置。
+
 ### HOOK_ENABLE_TRACE
 - **用法示例**: `export HOOK_ENABLE_TRACE='xpu_memcpy=1,xpu_set_device=0,xpu_wait=0x1'`
 - **可选值**: xpu_malloc, xpu_free, xpu_wait, xpu_memcpy, xpu_set_device, xpu_current_device, xpu_launch_async
