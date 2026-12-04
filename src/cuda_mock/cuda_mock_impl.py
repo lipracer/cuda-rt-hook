@@ -5,6 +5,7 @@ from .dynamic_obj import *
 import json
 import re
 import inspect
+from cuda_rt_hook_bootstrap import _LOG_LEVELS, _LOG_MODULES, _log_name
 from .ctypes_helper import convert_arg_list_of_str
 
 script_dir = os.path.dirname(os.path.abspath(__file__))
@@ -89,6 +90,20 @@ class LOG_LEVEL(Enum):
     INFO = 1
     WARN = 2
     ERROR = 3
+
+
+def set_log_level(level, *, module=None):
+    """Set the process-wide native threshold. None restores the startup level."""
+    if isinstance(level, LOG_LEVEL):
+        level = level.name
+    threshold = _log_name(level, _LOG_LEVELS, "log level").encode() if level is not None else None
+    name = _log_name(module, _LOG_MODULES, "log module").encode() if module is not None else None
+    setter = cuda_mock_impl.py_set_log_level
+    setter.argtypes = [ctypes.c_char_p, ctypes.c_char_p]
+    setter.restype = ctypes.c_int
+    if setter(threshold, name) != 0:
+        raise ValueError("The native logger rejected the requested level or module")
+
 
 def log(*args, level=0):
     caller_frame = inspect.currentframe().f_back
