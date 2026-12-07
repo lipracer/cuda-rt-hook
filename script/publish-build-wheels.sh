@@ -37,6 +37,10 @@ def start():
 PY
 CUDA_RT_HOOK_AFTER_TORCH=wheel_probe:start "$verify_python" - <<'PY'
 from importlib.metadata import distribution
+from cuda_rt_hook_bootstrap import configure_logging
+
+configure_logging(level="WARN", modules={"PROFILE": "INFO"}, sync=True)
+
 import cuda_mock
 import torch
 
@@ -47,6 +51,8 @@ for name in ("cuda_initialize", "cuda_initialize_with_hooks"):
     assert callable(getattr(cuda_mock, name))
     assert callable(getattr(cuda_mock.cuda_mock_impl, name))
 assert torch.after_import, "wheel .pth did not activate the callback after importing Torch"
+cuda_mock.set_log_level("WARN", module="PROFILE")
+cuda_mock.set_log_level(None, module="PROFILE")
 assert cuda_mock.backtrace_add_test(2, 3) == 5, "native extension smoke test failed"
 print("Verified cuda-mock", dist.version)
 PY
