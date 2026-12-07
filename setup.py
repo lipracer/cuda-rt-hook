@@ -60,7 +60,7 @@ class BuildPy(build_py):
 
 setup(
     name="cuda-mock",
-    version="1.2.0",
+    version="1.2.1",
     author="lipracer",
     author_email="lipracer@gmail.com",
     description="a tools hook some api call at runtime",
